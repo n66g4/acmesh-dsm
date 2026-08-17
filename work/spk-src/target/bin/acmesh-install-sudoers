@@ -1,0 +1,29 @@
+#!/bin/sh
+# 写入 sudoers：符号链接路径 + 真实路径，并允许带参数（issue/cron）
+SUDOERS="/etc/sudoers.d/acmesh-webauth"
+PKG_BIN="/var/packages/acmesh/target/bin"
+DEST_BIN="${SYNOPKG_PKGDEST:-/var/packages/acmesh/target}/bin"
+
+emit() {
+    [ -n "$1" ] || return 0
+    printf '%s\n' "ALL ALL=(root) NOPASSWD: $1"
+    printf '%s\n' "ALL ALL=(root) NOPASSWD: $1 *"
+}
+
+{
+    printf '%s\n' "Defaults:http !requiretty"
+    printf '%s\n' "Defaults:sc-acmesh !requiretty"
+    for b in "$PKG_BIN" "$DEST_BIN"; do
+        for n in acmesh-read-env acmesh-write-env acmesh-ctl; do
+            emit "$b/$n"
+            if [ -e "$b/$n" ]; then
+                r=$(readlink -f "$b/$n" 2>/dev/null || true)
+                if [ -n "$r" ] && [ "$r" != "$b/$n" ]; then
+                    emit "$r"
+                fi
+            fi
+        done
+    done
+} > "$SUDOERS"
+chmod 440 "$SUDOERS"
+chown root:root "$SUDOERS" 2>/dev/null || true

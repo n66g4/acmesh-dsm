@@ -1,0 +1,21 @@
+#!/bin/sh
+# postupgrade - 升级后：同步 acme.sh 程序文件，保留 var 中用户配置与证书
+# acme.env 已存在则原样保留；升级向导填写的 DDNS 凭据由 postinst 负责合并。
+PATH=/usr/local/bin:/usr/bin:/bin
+VAR="$SYNOPKG_PKGVAR"
+DEST="$SYNOPKG_PKGDEST"
+
+mkdir -p "$VAR"
+
+if [ -d "$DEST/acme.sh" ]; then
+    mkdir -p "$VAR/acme.sh"
+    cp -Rf "$DEST/acme.sh/." "$VAR/acme.sh/"
+    chmod +x "$VAR/acme.sh/acme.sh" 2>/dev/null
+fi
+
+if [ ! -f "$VAR/acme.env" ] && [ -f "$DEST/acme.env.example" ]; then
+    cp "$DEST/acme.env.example" "$VAR/acme.env"
+    chmod 600 "$VAR/acme.env"
+fi
+
+exit 0

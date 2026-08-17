@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+*.pyc
+work/.spk-build/
+work/spksrc/
+work/SimpleExtJSApp/
+work/SimpleExtJSApp.wiki/
+work/acme.sh-src/
+work/*.spk
+work/package.tgz

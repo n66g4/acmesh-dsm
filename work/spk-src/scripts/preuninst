@@ -1,0 +1,12 @@
+#!/bin/sh
+# preuninst - 卸载前（DSM 会先停止套件，此处兜底停止守护进程）
+PATH=/usr/local/bin:/usr/bin:/bin
+VAR="$SYNOPKG_PKGVAR"
+
+if [ -f "$VAR/acme-daemon.pid" ]; then
+    kill "$(cat "$VAR/acme-daemon.pid")" 2>/dev/null
+    rm -f "$VAR/acme-daemon.pid"
+fi
+pkill -f "acme-daemon.sh" 2>/dev/null
+
+exit 0

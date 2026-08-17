@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>acme.sh</title>
+<style>
+body { margin: 0; padding: 16px 18px; font: 13px/1.5 arial, "Microsoft YaHei", sans-serif; color: #333; background: #fff; }
+.row { margin: 0 0 10px; }
+label { display: inline-block; width: 72px; vertical-align: middle; }
+input, select { width: 280px; height: 28px; box-sizing: border-box; padding: 2px 8px; border: 1px solid #bbb; border-radius: 3px; vertical-align: middle; background: #fff; }
+input:focus, select:focus { border-color: #3d8bfd; outline: none; }
+.issued { margin: 8px 0 12px 72px; color: #555; min-height: 1.5em; }
+.issued a { color: #1565c0; cursor: pointer; text-decoration: none; margin-right: 12px; }
+.btns { margin: 14px 0 8px 72px; }
+button { height: 30px; padding: 0 14px; margin: 0 8px 8px 0; border: 1px solid #c5c5c5; border-radius: 3px; background: #f5f5f5; cursor: pointer; }
+button.primary { background: #1565c0; color: #fff; border-color: #1565c0; }
+button:disabled { opacity: .55; cursor: default; }
+.msg { margin-left: 72px; min-height: 1.4em; }
+.ok { color: #2e7d32; }
+.err { color: #c62828; }
+.hint { margin-left: 72px; color: #888; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="row"><label>服务商</label><select id="provider">
+<option value="dns_freedns">FreeDNS</option>
+<option value="dns_duckdns">DuckDNS</option>
+<option value="dns_cf">Cloudflare</option>
+<option value="dns_dp">DNSPod</option>
+<option value="dns_ali">Aliyun</option>
+<option value="dns_he">Hurricane Electric</option>
+<option value="dns_gd">GoDaddy</option>
+<option value="dns_vultr">Vultr</option>
+</select></div>
+<div class="row"><label>用户名</label><input id="user" type="text" autocomplete="off"></div>
+<div class="row"><label>密码</label><input id="pass" type="password" placeholder="不改则留空" autocomplete="off"></div>
+<div class="row"><label>续期周期</label><select id="interval">
+<option value="1296000">每半个月</option>
+<option value="2592000" selected>每一个月</option>
+<option value="7776000">每三个月</option>
+</select></div>
+<div class="row"><label>证书域名</label><input id="domain" type="text" list="domainList" placeholder="example.com"></div>
+<datalist id="domainList"></datalist>
+<div class="issued" id="issued">已签发：加载中…</div>
+<div class="btns">
+<button class="primary" id="btnSave" type="button">保存</button>
+<button id="btnIssue" type="button">签发域名</button>
+<button id="btnDownload" type="button">下载证书</button>
+<button id="btnReload" type="button">刷新</button>
+</div>
+<div class="msg" id="msg"></div>
+<div class="hint">改服务商 / 用户名 / 密码 / 周期后点保存；改域名后点签发。下载前请先签发成功。</div>
+<script>
+(function () {
+    var CGI = "webapi/config.cgi";
+
+    function $(id) { return document.getElementById(id); }
+
+    function setMsg(text, ok) {
+        $("msg").className = "msg " + (ok ? "ok" : "err");
+        $("msg").textContent = text || "";
+    }
+
+    function busy(on) {
+        ["btnSave", "btnIssue", "btnDownload", "btnReload"].forEach(function (id) {
+            $(id).disabled = on;
+        });
+    }
+
+    function api(method, extra) {
+        var p = Object.assign({ method: method }, extra || {});
+        var qs = Object.keys(p).map(function (k) {
+            return encodeURIComponent(k) + "=" + encodeURIComponent(p[k] == null ? "" : p[k]);
+        }).join("&");
+        var opt = { credentials: "same-origin" };
+        if (method === "get") {
+            opt.method = "GET";
+            return fetch(CGI + "?" + qs, opt).then(function (r) { return r.json(); });
+        }
+        opt.method = "POST";
+        opt.headers = { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" };
+        opt.body = qs;
+        return fetch(CGI, opt).then(function (r) { return r.json(); });
+    }
+
+    function errMsg(body) {
+        if (!body) return "操作失败";
+        if (body.error && body.error.msg) return body.error.msg;
+        return "操作失败";
+    }
+
+    function currentDomain() {
+        return ($("domain").value || "").trim();
+    }
+
+    function load() {
+        busy(true);
+        api("get").then(function (body) {
+            busy(false);
+            if (!body || !body.success) {
+                setMsg(errMsg(body), false);
+                return;
+            }
+            var d = body.data || {};
+            if (d.provider) $("provider").value = d.provider;
+            $("user").value = d.user || "";
+            $("pass").value = "";
+            $("pass").placeholder = d.password_set ? "已设置，不改则留空" : "请填写密码";
+            if (d.cron_seconds) $("interval").value = String(d.cron_seconds);
+            var rows = d.domains || [];
+            var dl = $("domainList");
+            dl.innerHTML = "";
+            var html = [];
+            rows.forEach(function (r) {
+                var opt = document.createElement("option");
+                opt.value = r.domain;
+                dl.appendChild(opt);
+                html.push('<a data-d="' + r.domain.replace(/"/g, "") + '">' +
+                    r.domain + (r.renew ? "（下次续期 " + r.renew + "）" : "") + "</a>");
+            });
+            $("issued").innerHTML = rows.length ? ("已签发：" + html.join(" ")) : "已签发：无";
+            if (!currentDomain() && rows.length) $("domain").value = rows[0].domain;
+            setMsg("", true);
+        }).catch(function () {
+            busy(false);
+            setMsg("无法连接配置接口", false);
+        });
+    }
+
+    $("issued").onclick = function (e) {
+        var t = e.target;
+        if (t && t.getAttribute("data-d")) $("domain").value = t.getAttribute("data-d");
+    };
+
+    $("btnReload").onclick = function () { load(); };
+
+    $("btnSave").onclick = function () {
+        busy(true);
+        api("set_ddns", {
+            provider: $("provider").value,
+            user: $("user").value,
+            password: $("pass").value
+        }).then(function (body) {
+            if (!body || !body.success) {
+                busy(false);
+                setMsg(errMsg(body), false);
+                return;
+            }
+            return api("set_cron", { interval: $("interval").value }).then(function (body2) {
+                busy(false);
+                if (!body2 || !body2.success) {
+                    setMsg(errMsg(body2), false);
+                    return;
+                }
+                $("pass").value = "";
+                setMsg("已保存", true);
+            });
+        }).catch(function () {
+            busy(false);
+            setMsg("无法连接配置接口", false);
+        });
+    };
+
+    $("btnIssue").onclick = function () {
+        var domain = currentDomain();
+        if (!domain) { setMsg("请填写证书域名", false); return; }
+        busy(true);
+        api("issue", { domain: domain }).then(function (body) {
+            busy(false);
+            if (!body || !body.success) {
+                setMsg(errMsg(body), false);
+                return;
+            }
+            setMsg((body.data && body.data.message) || "已提交签发", true);
+            load();
+        }).catch(function () {
+            busy(false);
+            setMsg("无法连接配置接口", false);
+        });
+    };
+
+    $("btnDownload").onclick = function () {
+        var domain = currentDomain();
+        if (!domain) { setMsg("请填写或选择要下载的证书域名", false); return; }
+        busy(true);
+        api("download", { domain: domain }).then(function (body) {
+            busy(false);
+            if (!body || !body.success) {
+                setMsg(errMsg(body), false);
+                return;
+            }
+            var d = body.data || {};
+            var raw = atob(d.b64 || "");
+            var bytes = new Uint8Array(raw.length);
+            for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            var url = URL.createObjectURL(new Blob([bytes], { type: "application/gzip" }));
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = d.filename || "certs.tgz";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            setMsg("已开始下载", true);
+        }).catch(function () {
+            busy(false);
+            setMsg("无法连接配置接口", false);
+        });
+    };
+
+    load();
+})();
+</script>
+</body>
+</html>

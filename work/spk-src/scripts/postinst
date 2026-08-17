@@ -1,0 +1,81 @@
+#!/bin/sh
+# postinst - 安装 acme.sh 到 var 并写入安装向导中的 DDNS 凭据
+PATH=/usr/local/bin:/usr/bin:/bin
+VAR="$SYNOPKG_PKGVAR"
+DEST="$SYNOPKG_PKGDEST"
+
+PROVIDER="${pkgwizard_provider:-${wizard_provider:-}}"
+DDNS_USER="${pkgwizard_user:-${wizard_user:-}}"
+DDNS_PASS="${pkgwizard_password:-${wizard_password:-}}"
+DDNS_KEYS='FREEDNS_User|FREEDNS_Password|DuckDNS_Token|CF_Email|CF_Key|Tencent_SecretId|Tencent_SecretKey|DP_Id|DP_Key|Ali_Key|Ali_Secret|HE_Username|HE_Password|GD_Key|GD_Secret|VULTR_API_KEY|ACME_DDNS_PROVIDER'
+
+shell_quote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+mkdir -p "$VAR"
+
+if [ ! -d "$VAR/acme.sh" ]; then
+    mkdir -p "$VAR/acme.sh"
+    cp -R "$DEST/acme.sh/." "$VAR/acme.sh/"
+fi
+chmod +x "$VAR/acme.sh/acme.sh" 2>/dev/null
+
+if [ ! -f "$VAR/acme.env" ]; then
+    cp "$DEST/acme.env.example" "$VAR/acme.env"
+fi
+
+if [ -n "$PROVIDER" ]; then
+    if grep -v -E "^(${DDNS_KEYS})=" "$VAR/acme.env" > "$VAR/acme.env.tmp" 2>/dev/null; then
+        mv "$VAR/acme.env.tmp" "$VAR/acme.env"
+    fi
+    U_KEY=""
+    P_KEY=""
+    case "$PROVIDER" in
+        dns_freedns) U_KEY=FREEDNS_User;     P_KEY=FREEDNS_Password ;;
+        dns_duckdns) U_KEY="";               P_KEY=DuckDNS_Token ;;
+        dns_cf)      U_KEY=CF_Email;         P_KEY=CF_Key ;;
+        dns_tencent) U_KEY=Tencent_SecretId; P_KEY=Tencent_SecretKey ;;
+        dns_dp)      U_KEY=DP_Id;            P_KEY=DP_Key ;;
+        dns_ali)     U_KEY=Ali_Key;          P_KEY=Ali_Secret ;;
+        dns_he)      U_KEY=HE_Username;      P_KEY=HE_Password ;;
+        dns_gd)      U_KEY=GD_Key;           P_KEY=GD_Secret ;;
+        dns_vultr)   U_KEY="";               P_KEY=VULTR_API_KEY ;;
+    esac
+    {
+        echo ""
+        echo "# ---- DDNS credentials (provider=$PROVIDER) ----"
+        if [ -n "$U_KEY" ] && [ -n "$DDNS_USER" ]; then
+            echo "${U_KEY}=$(shell_quote "$DDNS_USER")"
+        fi
+        if [ -n "$P_KEY" ] && [ -n "$DDNS_PASS" ]; then
+            echo "${P_KEY}=$(shell_quote "$DDNS_PASS")"
+        fi
+        echo "ACME_DDNS_PROVIDER=$PROVIDER"
+    } >> "$VAR/acme.env"
+    rm -f "$VAR/acme.env.tmp"
+fi
+
+chown sc-acmesh "$VAR" "$VAR/acme.env" 2>/dev/null || true
+chmod 770 "$VAR" 2>/dev/null || true
+chmod 660 "$VAR/acme.env" 2>/dev/null || true
+
+rm -rf /var/services/web_packages/acmesh
+
+chmod 755 "$DEST/bin/acmesh-read-env" "$DEST/bin/acmesh-write-env" "$DEST/bin/acmesh-ctl" "$DEST/bin/acmesh-install-sudoers" 2>/dev/null || true
+if [ -x "$DEST/bin/acmesh-install-sudoers" ]; then
+    "$DEST/bin/acmesh-install-sudoers"
+fi
+
+THIRD="/usr/syno/synoman/webman/3rdparty/acmesh"
+if [ -e "$THIRD" ] && [ ! -L "$THIRD" ]; then
+    rm -rf "$THIRD"
+fi
+ln -sfn "$DEST/ui" "$THIRD"
+
+if [ ! -x "$VAR/acme.sh/acme.sh" ]; then
+    echo "acme.sh 安装失败" >&2
+    exit 1
+fi
+
+exit 0

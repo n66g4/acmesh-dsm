@@ -1,0 +1,11 @@
+#!/bin/sh
+# 以 root 原子写入 acme.env（供 PHP-FPM http 用户经 sudo 调用，从 stdin 读入）
+TARGET="/var/packages/acmesh/var/acme.env"
+TMP="$TARGET.tmp.$$"
+trap 'rm -f "$TMP"' EXIT HUP INT TERM
+cat > "$TMP" || exit 1
+chmod 660 "$TMP"
+chown sc-acmesh "$TMP" 2>/dev/null || true
+chgrp http "$TMP" 2>/dev/null || true
+mv -f "$TMP" "$TARGET"
+trap - EXIT HUP INT TERM

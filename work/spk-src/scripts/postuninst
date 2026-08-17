@@ -1,0 +1,18 @@
+#!/bin/sh
+# postuninst - 卸载后清理
+# 仅移除残留进程；/usr/local/bin/acme 软链由 usr-local-linker 资源自动删除。
+# var 数据（证书/配置）默认保留，重装可复用。
+# 彻底清理：rm -rf /var/packages/acmesh
+PATH=/usr/local/bin:/usr/bin:/bin
+VAR="$SYNOPKG_PKGVAR"
+
+if [ -n "$VAR" ] && [ -f "$VAR/acme-daemon.pid" ]; then
+    kill "$(cat "$VAR/acme-daemon.pid")" 2>/dev/null
+    rm -f "$VAR/acme-daemon.pid"
+fi
+pkill -f "acme-daemon.sh" 2>/dev/null
+
+rm -f /etc/sudoers.d/acmesh-webauth
+rm -rf /var/services/web_packages/acmesh
+
+exit 0

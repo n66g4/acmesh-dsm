@@ -1,0 +1,4 @@
+#!/bin/sh
+# preupgrade - 升级前（DSM 会先停止套件，无需额外处理）
+PATH=/usr/local/bin:/usr/bin:/bin
+exit 0

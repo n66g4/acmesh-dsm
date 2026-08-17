@@ -1,0 +1,63 @@
+[
+    {
+        "step_title": "DDNS 凭据",
+        "items": [
+            {
+                "type": "combobox",
+                "desc": "服务商",
+                "subitems": [
+                    {
+                        "key": "pkgwizard_provider",
+                        "desc": "服务商",
+                        "defaultValue": "dns_freedns",
+                        "editable": false,
+                        "mode": "local",
+                        "displayField": "display",
+                        "valueField": "value",
+                        "store": {
+                            "xtype": "arraystore",
+                            "fields": ["display", "value"],
+                            "data": [
+                                ["FreeDNS", "dns_freedns"],
+                                ["DuckDNS", "dns_duckdns"],
+                                ["Cloudflare", "dns_cf"],
+                                ["腾讯云 DNS", "dns_tencent"],
+                                ["DNSPod", "dns_dp"],
+                                ["Aliyun", "dns_ali"],
+                                ["Hurricane Electric", "dns_he"],
+                                ["GoDaddy", "dns_gd"],
+                                ["Vultr", "dns_vultr"]
+                            ]
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "textfield",
+                "desc": "用户名",
+                "subitems": [
+                    {
+                        "key": "pkgwizard_user",
+                        "desc": "用户名",
+                        "validator": {
+                            "allowBlank": false
+                        }
+                    }
+                ]
+            },
+            {
+                "type": "password",
+                "desc": "密码",
+                "subitems": [
+                    {
+                        "key": "pkgwizard_password",
+                        "desc": "密码",
+                        "validator": {
+                            "allowBlank": false
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+]

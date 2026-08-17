@@ -1,0 +1,5 @@
+#!/bin/sh
+# 以 root 读取 acme.env（供 PHP-FPM http 用户经 sudo 调用）
+TARGET="/var/packages/acmesh/var/acme.env"
+[ -f "$TARGET" ] || exit 1
+exec /bin/cat "$TARGET"

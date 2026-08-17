@@ -1,0 +1,179 @@
+#!/bin/sh
+# 供 DSM 配置页经 sudo 调用：list / issue / pack / log / cron
+VAR="/var/packages/acmesh/var"
+ACME="$VAR/acme.sh/acme.sh"
+LOG="$VAR/acme.log"
+CMD="${1:-}"
+DOMAIN="${2:-}"
+
+run_as_pkg() {
+    if [ "$(id -un 2>/dev/null)" = "sc-acmesh" ]; then
+        sh -c "$1"
+    else
+        su -s /bin/sh sc-acmesh -c "$1"
+    fi
+}
+
+restore_owner() {
+    chown -R sc-acmesh "$VAR" 2>/dev/null || true
+    chmod 770 "$VAR" 2>/dev/null || true
+    [ -f "$VAR/acme.env" ] && chmod 660 "$VAR/acme.env"
+}
+
+# 签发/续期后以 root 写入 DSM 证书（临时管理员，无需 DSM 密码）
+deploy_dsm() {
+    _d="$1"
+    export HOME="$VAR"
+    if [ -f "$VAR/acme.env" ]; then
+        set -a
+        # shellcheck disable=SC1091
+        . "$VAR/acme.env"
+        set +a
+    fi
+    export SYNO_USE_TEMP_ADMIN=1
+    export SYNO_CREATE=1
+    export SYNO_CERTIFICATE="${SYNO_CERTIFICATE:-$_d}"
+    "$ACME" --install-cert -d "$_d" --deploy-hook synology_dsm --home "$VAR"
+}
+
+apex_of() {
+    case "$1" in
+        \*.*) printf '%s' "${1#*.}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+case "$CMD" in
+    list)
+        run_as_pkg "export HOME='$VAR'; '$ACME' --list --listraw --home '$VAR'" | while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            echo "$line" | grep -q '^Main_Domain' && continue
+            domain=$(printf '%s' "$line" | cut -d'|' -f1 | tr -d ' ')
+            [ -n "$domain" ] || continue
+            ok=
+            for cand in "$VAR/$domain" "$VAR/${domain}_ecc"; do
+                if [ -f "$cand/fullchain.cer" ] || [ -f "$cand/${domain}.cer" ]; then
+                    ok=1
+                    break
+                fi
+            done
+            [ -n "$ok" ] && printf '%s\n' "$line"
+        done
+        ;;
+    issue)
+        echo "$DOMAIN" | grep -Eq '^[A-Za-z0-9._*-]+$' || exit 2
+        echo "$DOMAIN" | grep -q '\.' || exit 2
+        [ "${#DOMAIN}" -lt 253 ] || exit 2
+        if [ "$(id -un 2>/dev/null)" != "root" ] && [ "${ACMESH_FORCE_ISSUE:-}" != "1" ]; then
+            printf '%s\n' "$DOMAIN" > "$VAR/issue.req" || exit 1
+            chmod 660 "$VAR/issue.req" 2>/dev/null || true
+            printf '%s: issue queued %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$DOMAIN" >> "$LOG" 2>/dev/null || true
+            echo "started"
+            exit 0
+        fi
+        APEX=$(apex_of "$DOMAIN")
+        WILD="*.$APEX"
+        LOCK="$VAR/acme-cron.lock"
+        if ! mkdir "$LOCK" 2>/dev/null; then
+            echo "busy" >&2
+            exit 3
+        fi
+        (
+            trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+            export HOME="$VAR"
+            if [ -f "$VAR/acme.env" ]; then
+                set -a
+                # shellcheck disable=SC1091
+                . "$VAR/acme.env"
+                set +a
+            fi
+            DNS="${ACME_DDNS_PROVIDER:-}"
+            if [ -z "$DNS" ]; then
+                [ -n "${FREEDNS_User:-}" ] && DNS=dns_freedns
+                [ -z "$DNS" ] && [ -n "${DuckDNS_Token:-}" ] && DNS=dns_duckdns
+                [ -z "$DNS" ] && [ -n "${CF_Email:-}" ] && DNS=dns_cf
+                [ -z "$DNS" ] && [ -n "${Tencent_SecretId:-}" ] && DNS=dns_tencent
+                [ -z "$DNS" ] && [ -n "${DP_Id:-}" ] && DNS=dns_dp
+                [ -z "$DNS" ] && [ -n "${Ali_Key:-}" ] && DNS=dns_ali
+                [ -z "$DNS" ] && [ -n "${HE_Username:-}" ] && DNS=dns_he
+                [ -z "$DNS" ] && [ -n "${GD_Key:-}" ] && DNS=dns_gd
+                [ -z "$DNS" ] && [ -n "${VULTR_API_KEY:-}" ] && DNS=dns_vultr
+            fi
+            if [ -z "$DNS" ]; then
+                printf '%s: issue skipped (no ACME_DDNS_PROVIDER)\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG"
+                exit 4
+            fi
+            EMAIL="${ACME_ACCOUNT_EMAIL:-}"
+            if [ -z "$EMAIL" ]; then
+                EMAIL="acme@${APEX}"
+            fi
+            echo "$EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' || EMAIL="acme@localhost"
+            printf '%s: issue start %s + %s (%s, letsencrypt)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$APEX" "$WILD" "$DNS" >> "$LOG"
+            run_as_pkg "export HOME='$VAR'; set -a; [ -f '$VAR/acme.env' ] && . '$VAR/acme.env'; set +a; '$ACME' --set-default-ca --server letsencrypt --home '$VAR'" >> "$LOG" 2>&1 || true
+            run_as_pkg "export HOME='$VAR'; set -a; [ -f '$VAR/acme.env' ] && . '$VAR/acme.env'; set +a; '$ACME' --register-account -m '$EMAIL' --server letsencrypt --home '$VAR'" >> "$LOG" 2>&1 || true
+            run_as_pkg "export HOME='$VAR'; set -a; [ -f '$VAR/acme.env' ] && . '$VAR/acme.env'; set +a; '$ACME' --issue -d '$APEX' -d '$WILD' --dns '$DNS' --server letsencrypt --home '$VAR'" >> "$LOG" 2>&1
+            rc=$?
+            if [ "$rc" -eq 0 ] && [ "$(id -un 2>/dev/null)" = "root" ]; then
+                printf '%s: deploy start %s (synology_dsm temp admin)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$APEX" >> "$LOG"
+                deploy_dsm "$APEX" >> "$LOG" 2>&1
+                printf '%s: deploy done %s rc=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$APEX" "$?" >> "$LOG"
+            fi
+            restore_owner
+            printf '%s: issue done %s rc=%s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$APEX" "$rc" >> "$LOG"
+            exit "$rc"
+        ) >/dev/null 2>&1 &
+        echo "started"
+        ;;
+    cron)
+        TAG="${2:-scheduled}"
+        LOCK="$VAR/acme-cron.lock"
+        if ! mkdir "$LOCK" 2>/dev/null; then
+            printf '%s: cron skipped (%s, already running)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$TAG" >> "$LOG"
+            exit 0
+        fi
+        trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
+        export HOME="$VAR"
+        if [ -f "$VAR/acme.env" ]; then
+            set -a
+            # shellcheck disable=SC1091
+            . "$VAR/acme.env"
+            set +a
+        fi
+        export SYNO_USE_TEMP_ADMIN=1
+        export SYNO_CREATE=1
+        printf '%s: cron start (%s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$TAG" >> "$LOG"
+        "$ACME" --cron --home "$VAR" >> "$LOG" 2>&1
+        restore_owner
+        printf '%s: cron done (%s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$TAG" >> "$LOG"
+        ;;
+    pack)
+        echo "$DOMAIN" | grep -Eq '^[A-Za-z0-9._*-]+$' || exit 2
+        echo "$DOMAIN" | grep -q '\.' || exit 2
+        [ "${#DOMAIN}" -lt 253 ] || exit 2
+        APEX=$(apex_of "$DOMAIN")
+        DIR=""
+        for cand in "$VAR/$APEX" "$VAR/${APEX}_ecc"; do
+            if [ -f "$cand/fullchain.cer" ] || [ -f "$cand/${APEX}.cer" ]; then
+                DIR="$cand"
+                break
+            fi
+        done
+        [ -n "$DIR" ] || { echo "no cert" >&2; exit 4; }
+        set --
+        for f in fullchain.cer ca.cer "${APEX}.cer" "${APEX}.key"; do
+            [ -f "$DIR/$f" ] && set -- "$@" "$f"
+        done
+        [ $# -gt 0 ] || { echo "no cert" >&2; exit 4; }
+        tar -C "$DIR" -czf - "$@"
+        ;;
+    log)
+        if [ ! -f "$LOG" ]; then
+            echo "(尚无日志)"
+            exit 0
+        fi
+        tail -n 150 "$LOG"
+        ;;
+    *)
+        exit 1
+        ;;
+esac

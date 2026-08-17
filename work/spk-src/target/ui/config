@@ -1,0 +1,22 @@
+{
+	"AcmeshPage.js": {
+		"SYNO.SDS.Acmesh.Application": {
+			"type": "app",
+			"title": "acme.sh",
+			"desc": "Let's Encrypt 证书签发与自动续期",
+			"icon": "images/acmesh_{0}.png",
+			"allUsers": false,
+			"allowMultiInstance": false,
+			"appWindow": "SYNO.SDS.Acmesh.AppWindow",
+			"grantPrivilege": "all",
+			"depend": ["SYNO.SDS.Acmesh.AppWindow"]
+		},
+		"SYNO.SDS.Acmesh.AppWindow": {
+			"type": "lib",
+			"title": "acme.sh",
+			"icon": "images/acmesh_{0}.png",
+			"hidden": true,
+			"depend": []
+		}
+	}
+}

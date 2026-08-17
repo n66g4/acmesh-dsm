@@ -1,0 +1,8 @@
+#!/bin/sh
+# acme 命令包装：自动带上套件 home 目录，直接对 /var/packages/acmesh/var 下的 acme.sh 操作
+# 用法示例：
+#   acme --issue -d example.com --dns dns_freedns
+#   acme --install-cert -d example.com --deploy-hook synology_dsm
+#   acme --renew-all
+#   acme --list
+exec /var/packages/acmesh/var/acme.sh/acme.sh --home /var/packages/acmesh/var "$@"

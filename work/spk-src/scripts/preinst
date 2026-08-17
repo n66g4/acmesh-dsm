@@ -1,0 +1,12 @@
+#!/bin/sh
+# preinst - 安装前检查（acme.sh 为纯 shell，DSM 自带 sh/curl/openssl 即可）
+PATH=/usr/local/bin:/usr/bin:/bin
+
+for c in sh curl openssl; do
+    if ! command -v "$c" >/dev/null 2>&1; then
+        echo "缺少必要命令: $c" >&2
+        exit 1
+    fi
+done
+
+exit 0

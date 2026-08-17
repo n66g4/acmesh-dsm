@@ -1,0 +1,74 @@
+#!/bin/sh
+# start-stop-status - 原生 acme.sh 套件启停（DSM 7）
+PATH=/usr/local/bin:/usr/bin:/bin
+
+VAR="$SYNOPKG_PKGVAR"
+DEST="$SYNOPKG_PKGDEST"
+PID_FILE="$VAR/acme-daemon.pid"
+DAEMON="$DEST/acme-daemon.sh"
+LOG_FILE="$VAR/acme.log"
+
+is_running() {
+    [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+case "$1" in
+    start)
+        if [ ! -x "$VAR/acme.sh/acme.sh" ]; then
+            mkdir -p "$VAR/acme.sh"
+            cp -R "$DEST/acme.sh/." "$VAR/acme.sh/"
+            chmod +x "$VAR/acme.sh/acme.sh"
+        fi
+        if [ ! -f "$VAR/acme.env" ]; then
+            cp "$DEST/acme.env.example" "$VAR/acme.env" 2>/dev/null && chmod 660 "$VAR/acme.env"
+        fi
+        chown sc-acmesh "$VAR" "$VAR/acme.env" 2>/dev/null || true
+        chmod 770 "$VAR" 2>/dev/null || true
+        chmod 660 "$VAR/acme.env" 2>/dev/null || true
+
+        if [ "$(id -un 2>/dev/null)" = "root" ] && [ -x "$DEST/bin/acmesh-install-sudoers" ]; then
+            "$DEST/bin/acmesh-install-sudoers"
+        fi
+
+        THIRD="/usr/syno/synoman/webman/3rdparty/acmesh"
+        if [ -e "$THIRD" ] && [ ! -L "$THIRD" ]; then
+            rm -rf "$THIRD"
+        fi
+        ln -sfn "$DEST/ui" "$THIRD"
+
+        if is_running; then
+            exit 0
+        fi
+
+        nohup "$DAEMON" > /dev/null 2>&1 &
+        echo $! > "$PID_FILE"
+        sleep 1
+        if is_running; then
+            exit 0
+        fi
+        echo "守护进程启动失败，请查看 $LOG_FILE" >&2
+        exit 1
+        ;;
+
+    stop)
+        if [ -f "$PID_FILE" ]; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null
+            rm -f "$PID_FILE"
+        fi
+        pkill -f "acme-daemon.sh" 2>/dev/null
+        exit 0
+        ;;
+
+    status)
+        if is_running; then
+            echo "running"
+            exit 0
+        fi
+        exit 1
+        ;;
+
+    *)
+        echo "Usage: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
+esac
