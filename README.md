@@ -2,7 +2,7 @@
 
 把官方 [acme.sh](https://github.com/acmesh-official/acme.sh) 打成 **DSM 原生套件**（纯 shell，不依赖 Docker / Container Manager）。
 
-当前交付：[`outputs/acmesh-1.1.0-0035.spk`](outputs/acmesh-1.1.0-0035.spk)
+当前交付：[`outputs/acmesh-1.1.0-0038.spk`](outputs/acmesh-1.1.0-0038.spk)
 
 ## 功能
 
@@ -19,7 +19,7 @@
 ## 安装
 
 1. 套件中心 → 设置 → 常规，信任级别改为「任意发行者」
-2. 手动安装 `outputs/acmesh-1.1.0-0035.spk`
+2. 手动安装 `outputs/acmesh-1.1.0-0038.spk`
 3. 启动套件，退出 DSM 再登录（避免缓存旧窗口脚本）
 4. 打开桌面 **acme.sh** 图标
 

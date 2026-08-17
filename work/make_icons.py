@@ -1,111 +1,384 @@
 #!/usr/bin/env python3
-"""纯 Python 生成 Synology 套件图标（PACKAGE_ICON.PNG 64x64 / PACKAGE_ICON_256.PNG 256x256）。
-不依赖 Pillow/外网，仅用 zlib + struct 手写 PNG。
-设计：深蓝圆角方块 + 白色 “A” 字母 + 右下角绿色对勾徽章。
-"""
-import struct, zlib, os
+"""按 DSM 桌面图标规范导出：全透明底、去掉白边/底座、收缩杂边、四周留 8% 安全距。"""
+import os
+import struct
+import zlib
+from collections import deque
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(BASE, "icons", "acmesh-source.png")
+MASTER = os.path.join(BASE, "icons", "acmesh-master.png")
+SPK = os.path.join(BASE, "spk-src")
+UI = os.path.join(SPK, "target", "ui")
+MASTER_SIZE = 512
+MARGIN = 0.08
+ERODE_PX = 2
+
 
 def png_chunk(tag, data):
-    return (struct.pack(">I", len(data)) + tag + data
-            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
-def make_png(size, pixels):
+
+def write_png(path, size, pixels):
     raw = bytearray()
     for y in range(size):
-        raw.append(0)  # filter: None
+        raw.append(0)
         for x in range(size):
             raw += bytes(pixels[y * size + x])
-    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)  # 8bit RGBA
-    return (b"\x89PNG\r\n\x1a\n"
-            + png_chunk(b"IHDR", ihdr)
-            + png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-            + png_chunk(b"IEND", b""))
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    blob = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr) + png_chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + png_chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(blob)
 
-def rounded_rect(px, size, x0, y0, x1, y1, r, color):
-    r = min(r, (x1 - x0) // 2, (y1 - y0) // 2)
-    for y in range(y0, y1):
-        for x in range(x0, x1):
-            # 距离四角圆心的距离判断
-            cx = min(max(x, x0 + r), x1 - r - 1)
-            cy = min(max(y, y0 + r), y1 - r - 1)
-            if (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
-                px[y * size + x] = color
-            elif (x0 + r <= x < x1 - r) or (y0 + r <= y < y1 - r):
-                px[y * size + x] = color
 
-def fill_rect(px, size, x0, y0, x1, y1, color):
-    for y in range(max(0, y0), min(size, y1)):
-        for x in range(max(0, x0), min(size, x1)):
-            px[y * size + x] = color
+def paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
 
-def draw_line(px, size, x0, y0, x1, y1, thickness, color):
-    """Bresenham 直线 + 方头厚度"""
-    x0, y0, x1, y1 = int(round(x0)), int(round(y0)), int(round(x1)), int(round(y1))
-    dx = abs(x1 - x0); dy = -abs(y1 - y0)
-    sx = 1 if x0 < x1 else -1
-    sy = 1 if y0 < y1 else -1
-    err = dx + dy
-    t = max(1, int(round(thickness)))
-    while True:
-        fill_rect(px, size, x0 - t // 2, y0 - t // 2, x0 + (t - t // 2), y0 + (t - t // 2), color)
-        if x0 == x1 and y0 == y1:
+
+def read_png(path):
+    data = open(path, "rb").read()
+    off = 8
+    idat = b""
+    w = h = color = None
+    while off < len(data):
+        ln = struct.unpack(">I", data[off:off + 4])[0]
+        typ = data[off + 4:off + 8]
+        chunk = data[off + 8:off + 8 + ln]
+        off += 12 + ln
+        if typ == b"IHDR":
+            w, h, _bit, color, _c, _f, _i = struct.unpack(">IIBBBBB", chunk)
+        elif typ == b"IDAT":
+            idat += chunk
+        elif typ == b"IEND":
             break
-        e2 = 2 * err
-        if e2 >= dy:
-            err += dy; x0 += sx
-        if e2 <= dx:
-            err += dx; y0 += sy
+    raw = zlib.decompress(idat)
+    bpp = {2: 3, 6: 4}[color]
+    stride = w * bpp
+    prev = bytearray(stride)
+    rows = []
+    i = 0
+    for _y in range(h):
+        f = raw[i]
+        i += 1
+        cur = bytearray(raw[i:i + stride])
+        i += stride
+        if f == 1:
+            for x in range(stride):
+                left = cur[x - bpp] if x >= bpp else 0
+                cur[x] = (cur[x] + left) & 255
+        elif f == 2:
+            for x in range(stride):
+                cur[x] = (cur[x] + prev[x]) & 255
+        elif f == 3:
+            for x in range(stride):
+                left = cur[x - bpp] if x >= bpp else 0
+                cur[x] = (cur[x] + ((left + prev[x]) // 2)) & 255
+        elif f == 4:
+            for x in range(stride):
+                left = cur[x - bpp] if x >= bpp else 0
+                up = prev[x]
+                ul = prev[x - bpp] if x >= bpp else 0
+                cur[x] = (cur[x] + paeth(left, up, ul)) & 255
+        elif f != 0:
+            raise RuntimeError("png filter %s" % f)
+        rows.append(cur)
+        prev = cur
+    px = []
+    for y in range(h):
+        row = rows[y]
+        for x in range(w):
+            if color == 6:
+                px.append(tuple(row[x * 4:x * 4 + 4]))
+            else:
+                r, g, b = row[x * 3:x * 3 + 3]
+                px.append((r, g, b, 255))
+    return w, h, px
 
-def draw_check(px, size, cx, cy, arm, thickness, color):
-    """绿色对勾（两个线段）"""
-    draw_line(px, size, cx - arm, cy, cx - arm * 0.35, cy + arm * 0.9, thickness, color)
-    draw_line(px, size, cx - arm * 0.35, cy + arm * 0.9, cx + arm, cy - arm * 0.7, thickness, color)
 
-def draw(size):
-    px = [(0, 0, 0, 0)] * (size * size)
-    s = size
-    bg = (21, 101, 192, 255)      # #1565C0
-    bg2 = (13, 71, 161, 255)      # #0D47A1
-    white = (255, 255, 255, 255)
-    green = (67, 160, 71, 255)    # #43A047
+def is_outer_matte(p):
+    r, g, b, a = p
+    if a < 16:
+        return True
+    mx, mn = max(r, g, b), min(r, g, b)
+    # 浅灰/白衬底与半透明杂边
+    return mn >= 190 and (mx - mn) <= 36
 
-    # 背景圆角方块（上下双色，近似渐变）
-    m = int(0.03 * s)
-    rounded_rect(px, size, m, m, s - m, s - m, int(0.16 * s), bg)
-    rounded_rect(px, size, m, int(0.5 * s), s - m, s - m, int(0.16 * s), bg2)
 
-    # 白色 “A”
-    stroke = max(2, 0.075 * s)
-    apex_y = 0.20 * s
-    base_y = 0.78 * s
-    draw_line(px, size, 0.30 * s, base_y, 0.50 * s, apex_y, stroke, white)   # 左斜
-    draw_line(px, size, 0.50 * s, apex_y, 0.70 * s, base_y, stroke, white)   # 右斜
-    draw_line(px, size, 0.38 * s, 0.52 * s, 0.62 * s, 0.52 * s, stroke, white)  # 横杠
+def punch_matte(w, h, px):
+    out = list(px)
+    seen = bytearray(w * h)
+    q = deque()
 
-    # 右下角绿色徽章 + 白色对勾
-    if s >= 64:
-        r = int(0.16 * s)
-        bx, by = s - m - r - int(0.02 * s), s - m - r - int(0.02 * s)
-        fill_rect(px, size, bx, by, bx + 2 * r, by + 2 * r, green)
-        draw_check(px, size, bx + r, by + r, int(0.42 * r), max(2, 0.09 * s), white)
+    def push(x, y):
+        i = y * w + x
+        if seen[i] or not is_outer_matte(out[i]):
+            return
+        seen[i] = 1
+        q.append(i)
 
-    return make_png(size, px)
+    for x in range(w):
+        push(x, 0)
+        push(x, h - 1)
+    for y in range(h):
+        push(0, y)
+        push(w - 1, y)
+    while q:
+        i = q.popleft()
+        out[i] = (0, 0, 0, 0)
+        x, y = i % w, i // w
+        if x:
+            push(x - 1, y)
+        if x + 1 < w:
+            push(x + 1, y)
+        if y:
+            push(x, y - 1)
+        if y + 1 < h:
+            push(x, y + 1)
+    return out
+
+
+def is_dark_base(p):
+    r, g, b, a = p
+    if a < 16:
+        return False
+    mx, mn = max(r, g, b), min(r, g, b)
+    luma = (r + g + b) / 3.0
+    # 自带圆角深色底座 / 大投影：暗且不饱和，且不是绿色盾面
+    return luma < 70 and (mx - mn) < 45 and g < 90
+
+
+def punch_dark_base(w, h, px):
+    out = list(px)
+    seen = bytearray(w * h)
+    q = deque()
+
+    def push(x, y):
+        i = y * w + x
+        if seen[i]:
+            return
+        p = out[i]
+        if p[3] < 16 or is_dark_base(p):
+            seen[i] = 1
+            q.append(i)
+
+    for x in range(w):
+        push(x, 0)
+        push(x, h - 1)
+    for y in range(h):
+        push(0, y)
+        push(w - 1, y)
+    while q:
+        i = q.popleft()
+        if is_dark_base(out[i]) or out[i][3] < 16:
+            out[i] = (0, 0, 0, 0)
+        x, y = i % w, i // w
+        if x:
+            push(x - 1, y)
+        if x + 1 < w:
+            push(x + 1, y)
+        if y:
+            push(x, y - 1)
+        if y + 1 < h:
+            push(x, y + 1)
+    return out
+
+
+def punch_enclosed_matte(w, h, px):
+    """抠掉锁梁内浅灰衬底，保留盾牌中心的白锁孔。"""
+    out = list(px)
+    seen = bytearray(w * h)
+
+    def is_light(p):
+        r, g, b, a = p
+        return a > 16 and min(r, g, b) >= 200 and (max(r, g, b) - min(r, g, b)) <= 32
+
+    def kind(p):
+        r, g, b, a = p
+        if a < 16:
+            return "empty"
+        if g > 140 and b > 100 and g - r > 30:
+            return "teal"
+        if g > r + 25 and g > 60:
+            return "green"
+        return "other"
+
+    for i in range(w * h):
+        if seen[i] or not is_light(out[i]):
+            continue
+        blob = []
+        q = deque([i])
+        seen[i] = 1
+        teal = green = 0
+        while q:
+            j = q.popleft()
+            blob.append(j)
+            x, y = j % w, j // w
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                xx, yy = x + dx, y + dy
+                if xx < 0 or yy < 0 or xx >= w or yy >= h:
+                    continue
+                k = yy * w + xx
+                if is_light(out[k]):
+                    if not seen[k]:
+                        seen[k] = 1
+                        q.append(k)
+                else:
+                    t = kind(out[k])
+                    if t == "teal":
+                        teal += 1
+                    elif t == "green":
+                        green += 1
+        if teal >= green:
+            for j in blob:
+                out[j] = (0, 0, 0, 0)
+    return out
+
+
+def erode(w, h, px, radius):
+    alpha = [p[3] for p in px]
+    out = list(px)
+    for y in range(h):
+        for x in range(w):
+            i = y * w + x
+            if alpha[i] == 0:
+                continue
+            drop = False
+            for dy in range(-radius, radius + 1):
+                yy = y + dy
+                if yy < 0 or yy >= h:
+                    drop = True
+                    break
+                for dx in range(-radius, radius + 1):
+                    xx = x + dx
+                    if xx < 0 or xx >= w or alpha[yy * w + xx] == 0:
+                        drop = True
+                        break
+                if drop:
+                    break
+            if drop:
+                out[i] = (0, 0, 0, 0)
+    return out
+
+
+def bbox(w, h, px, thresh=24):
+    x0, y0, x1, y1 = w, h, 0, 0
+    found = False
+    for y in range(h):
+        row = y * w
+        for x in range(w):
+            if px[row + x][3] > thresh:
+                found = True
+                if x < x0:
+                    x0 = x
+                if y < y0:
+                    y0 = y
+                if x > x1:
+                    x1 = x
+                if y > y1:
+                    y1 = y
+    if not found:
+        raise RuntimeError("empty icon after punch")
+    return x0, y0, x1, y1
+
+
+def sample(px, src_w, src_h, fx, fy):
+    if fx < 0 or fy < 0 or fx >= src_w or fy >= src_h:
+        return (0, 0, 0, 0)
+    x0 = int(fx)
+    y0 = int(fy)
+    x1 = min(x0 + 1, src_w - 1)
+    y1 = min(y0 + 1, src_h - 1)
+    tx, ty = fx - x0, fy - y0
+    p00 = px[y0 * src_w + x0]
+    p10 = px[y0 * src_w + x1]
+    p01 = px[y1 * src_w + x0]
+    p11 = px[y1 * src_w + x1]
+
+    def lerp(a, b, t):
+        return [a[i] * (1 - t) + b[i] * t for i in range(4)]
+
+    top = lerp(p00, p10, tx)
+    bot = lerp(p01, p11, tx)
+    v = lerp(top, bot, ty)
+    return tuple(int(max(0, min(255, c))) for c in v)
+
+
+def fit_canvas(w, h, px, dst, margin):
+    x0, y0, x1, y1 = bbox(w, h, px)
+    bw, bh = x1 - x0 + 1, y1 - y0 + 1
+    inner = int(dst * (1 - 2 * margin))
+    scale = inner / float(max(bw, bh))
+    dw, dh = max(1, int(round(bw * scale))), max(1, int(round(bh * scale)))
+    ox = (dst - dw) // 2
+    oy = (dst - dh) // 2
+    canvas = [(0, 0, 0, 0)] * (dst * dst)
+    for y in range(dh):
+        sy = y0 + (y + 0.5) / scale
+        for x in range(dw):
+            sx = x0 + (x + 0.5) / scale
+            canvas[(oy + y) * dst + (ox + x)] = sample(px, w, h, sx, sy)
+    return canvas
+
+
+def downsample(src_w, src_h, px, dst):
+    scale = src_w / float(dst)
+    out = []
+    for y in range(dst):
+        y0 = int(y * scale)
+        y1 = max(y0 + 1, int((y + 1) * scale))
+        for x in range(dst):
+            x0 = int(x * scale)
+            x1 = max(x0 + 1, int((x + 1) * scale))
+            rs = gs = bs = as_ = 0
+            n = 0
+            for yy in range(y0, y1):
+                row = yy * src_w
+                for xx in range(x0, x1):
+                    r, g, b, a = px[row + xx]
+                    rs += r * a
+                    gs += g * a
+                    bs += b * a
+                    as_ += a
+                    n += 1
+            if as_ == 0 or as_ // n < 40:
+                out.append((0, 0, 0, 0))
+            else:
+                out.append((rs // as_, gs // as_, bs // as_, as_ // n))
+    return out
+
 
 if __name__ == "__main__":
-    base = os.path.dirname(os.path.abspath(__file__))
-    spkdir = os.path.join(base, "spk-src")
-    uidir = os.path.join(spkdir, "target", "ui")
-    os.makedirs(uidir, exist_ok=True)
+    src = SOURCE if os.path.isfile(SOURCE) else MASTER
+    if not os.path.isfile(src):
+        raise SystemExit("missing source icon")
+    w, h, px = read_png(src)
+    px = punch_matte(w, h, px)
+    px = punch_dark_base(w, h, px)
+    px = punch_enclosed_matte(w, h, px)
+    px = erode(w, h, px, ERODE_PX)
+    master = fit_canvas(w, h, px, MASTER_SIZE, MARGIN)
+    write_png(MASTER, MASTER_SIZE, master)
+    print("master", MASTER, MASTER_SIZE)
 
-    # 套件中心图标
-    for name, size in (("PACKAGE_ICON.PNG", 64), ("PACKAGE_ICON_256.PNG", 256)):
-        with open(os.path.join(spkdir, name), "wb") as f:
-            f.write(draw(size))
-        print("wrote", os.path.join(spkdir, name), size)
-
-    # Web Station 服务图标（webservice resource: ui/acmesh_{0}.png）
+    os.makedirs(UI, exist_ok=True)
+    os.makedirs(os.path.join(UI, "images"), exist_ok=True)
+    jobs = [
+        (os.path.join(SPK, "PACKAGE_ICON.PNG"), 64),
+        (os.path.join(SPK, "PACKAGE_ICON_256.PNG"), 256),
+        (os.path.join(UI, "acmesh_512.png"), 512),
+    ]
     for size in (16, 24, 32, 48, 64, 72, 256):
-        name = f"acmesh_{size}.png"
-        with open(os.path.join(uidir, name), "wb") as f:
-            f.write(draw(size))
-        print("wrote", os.path.join(uidir, name), size)
+        jobs.append((os.path.join(UI, "acmesh_%s.png" % size), size))
+    for path, size in jobs:
+        write_png(path, size, downsample(MASTER_SIZE, MASTER_SIZE, master, size) if size != MASTER_SIZE else master)
+        print("wrote", path, size)
+    for size in (16, 24, 32, 48, 64, 72, 256, 512):
+        srcp = os.path.join(UI, "acmesh_%s.png" % size)
+        if os.path.isfile(srcp):
+            open(os.path.join(UI, "images", "acmesh_%s.png" % size), "wb").write(open(srcp, "rb").read())

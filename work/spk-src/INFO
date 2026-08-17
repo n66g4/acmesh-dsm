@@ -1,5 +1,5 @@
 package="acmesh"
-version="1.1.0-0035"
+version="1.1.0-0038"
 displayname="acme.sh"
 description="acme.sh 原生套件：直接在 DSM 7.2 上签发与自动续期 Let's Encrypt 证书（纯 shell，不依赖 Docker）。支持 FreeDNS/DuckDNS/Cloudflare/腾讯云DNS/DNSPod/Aliyun 等 DNS 验证，签发含泛域名，成功后自动写入 DSM 证书。"
 maintainer="guohuageng"
